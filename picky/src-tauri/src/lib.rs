@@ -1,10 +1,6 @@
 mod commands;
 
-use commands::{contains_images, 
-               map_images, 
-               image_to_base64_data_url, 
-               copy_image_to_wanna_edit
-            };
+use commands::{contains_images, copy_image_to_wanna_edit, map_images};
 
 use std::fs;
 use tauri::Manager;
@@ -15,12 +11,11 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![contains_images, 
-                                                 map_images,
-                                                 image_to_base64_data_url, 
-                                                 copy_image_to_wanna_edit
-                                                 ]
-                                                )
+        .invoke_handler(tauri::generate_handler![
+            contains_images,
+            map_images,
+            copy_image_to_wanna_edit
+        ])
         .setup(|app| {
             // Delete app cache on startup
             // to fix whitescreen issue
@@ -34,7 +29,7 @@ pub fn run() {
                     let _ = fs::remove_dir_all(&app_cache);
                 }
             }
-        
+
             Ok(())
         })
         .run(tauri::generate_context!())

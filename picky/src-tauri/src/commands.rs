@@ -2,9 +2,8 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 
-use base64::{engine::general_purpose, Engine as _};
-
 use serde::Serialize;
+use tauri::{AppHandle, Manager};
 
 #[derive(Debug, Serialize)]
 pub struct ImagePair {
@@ -13,7 +12,13 @@ pub struct ImagePair {
 }
 
 #[tauri::command]
-pub fn contains_images(path: String) -> Result<bool, String> {
+pub async fn contains_images(path: String) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || contains_images_sync(path))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+fn contains_images_sync(path: String) -> Result<bool, String> {
     let dir = Path::new(&path);
 
     if !dir.exists() || !dir.is_dir() {
@@ -21,8 +26,7 @@ pub fn contains_images(path: String) -> Result<bool, String> {
     }
 
     let raw_extensions = [
-        "cr2", "cr3", "nef", "arw", "dng", "orf",
-        "rw2", "raf", "sr2", "pef",
+        "cr2", "cr3", "nef", "arw", "dng", "orf", "rw2", "raf", "sr2", "pef",
     ];
 
     let mut previews: HashMap<String, ()> = HashMap::new();
@@ -70,9 +74,34 @@ pub fn contains_images(path: String) -> Result<bool, String> {
     Ok(true)
 }
 
-
 #[tauri::command]
-pub fn map_images(path: String) -> Result<Vec<ImagePair>, String> {
+pub async fn map_images(app: AppHandle, path: String) -> Result<Vec<ImagePair>, String> {
+    let asset_scope = app.asset_protocol_scope();
+    tauri::async_runtime::spawn_blocking(move || {
+        let folder = fs::canonicalize(&path).map_err(|error| error.to_string())?;
+        if !folder.is_dir() {
+            return Err("Invalid folder".into());
+        }
+
+        let mut images = map_images_sync(path)?;
+        for image in &mut images {
+            let preview = fs::canonicalize(&image.preview).map_err(|error| error.to_string())?;
+            if !preview.starts_with(&folder) {
+                return Err("Preview is outside the selected folder".into());
+            }
+            asset_scope
+                .allow_file(&preview)
+                .map_err(|error| error.to_string())?;
+            image.preview = preview.to_string_lossy().into_owned();
+        }
+
+        Ok(images)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+fn map_images_sync(path: String) -> Result<Vec<ImagePair>, String> {
     let dir = Path::new(&path);
 
     if !dir.exists() || !dir.is_dir() {
@@ -83,8 +112,7 @@ pub fn map_images(path: String) -> Result<Vec<ImagePair>, String> {
     let mut raws: HashMap<String, String> = HashMap::new();
 
     let raw_extensions = [
-        "cr2", "cr3", "nef", "arw", "dng", "orf",
-        "rw2", "raf", "sr2", "pef",
+        "cr2", "cr3", "nef", "arw", "dng", "orf", "rw2", "raf", "sr2", "pef",
     ];
 
     for entry in fs::read_dir(dir).map_err(|e| e.to_string())? {
@@ -127,22 +155,19 @@ pub fn map_images(path: String) -> Result<Vec<ImagePair>, String> {
         }
     }
 
+    result.sort_by(|left, right| left.preview.cmp(&right.preview));
     Ok(result)
 }
 
 #[tauri::command]
-pub fn image_to_base64_data_url(arg: String) -> Result<String, String> {
-
-    let bytes = fs::read(&arg).map_err(|e| e.to_string())?;
-    let mime = if arg.ends_with(".png") { "image/png" } else { "image/jpeg" };
-    let base64 = general_purpose::STANDARD.encode(bytes);
-
-    Ok(format!("data:{};base64,{}", mime, base64))
+pub async fn copy_image_to_wanna_edit(image_path: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || copy_image_to_wanna_edit_sync(image_path))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
-#[tauri::command]
-pub fn copy_image_to_wanna_edit(image_path: &str) -> Result<(), String> {
-    let image_path = Path::new(image_path);
+fn copy_image_to_wanna_edit_sync(image_path: String) -> Result<(), String> {
+    let image_path = Path::new(&image_path);
 
     let file_name = image_path
         .file_name()
@@ -153,13 +178,11 @@ pub fn copy_image_to_wanna_edit(image_path: &str) -> Result<(), String> {
         .ok_or_else(|| "No parent-directory found".to_string())?
         .join("wanna_edit");
 
-    fs::create_dir_all(&target_dir)
-        .map_err(|e| e.to_string())?;
+    fs::create_dir_all(&target_dir).map_err(|e| e.to_string())?;
 
     let target_path = target_dir.join(file_name);
 
-    fs::copy(image_path, &target_path)
-        .map_err(|e| e.to_string())?;
+    fs::copy(image_path, &target_path).map_err(|e| e.to_string())?;
 
     Ok(())
 }

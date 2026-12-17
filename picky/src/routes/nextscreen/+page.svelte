@@ -1,31 +1,40 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onDestroy, onMount } from "svelte";
   import { page } from "$app/stores";
   import { get } from "svelte/store";
-  import { invoke } from "@tauri-apps/api/core";
+  import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 
-  type ImagePathObj = {
+  type ImagePair = {
     preview: string;
     raw: string;
   };
 
   type ImageItem = {
-    path: string | ImagePathObj;
-    preview?: string;
-    loading: boolean;
+    path: ImagePair;
     error?: boolean;
   };
 
   type AnimationDirection = "forward" | "backward";
   type AnimationPhase = "none" | "out" | "in";
 
+  const PREVIEW_CACHE_LIMIT = 3;
+
   let images: ImageItem[] = [];
   let error: string | null = null;
   let currentIndex = 0;
+  let currentPreviewUrl = "";
+  let loadingIndices: number[] = [];
+  let requestedIndex: number | null = null;
+  let isCopying = false;
 
   let animDirection: AnimationDirection = "forward";
   let animationPhase: AnimationPhase = "none";
   let isAnimating = false;
+  let pendingIndex: number | null = null;
+  let previewCache = new Map<number, HTMLImageElement>();
+  let pendingPreviewLoads = new Map<number, Promise<string>>();
+  let preloadGeneration = 0;
+  let isDestroyed = false;
 
   $: folderPath = get(page).url.searchParams.get("path");
 
@@ -36,11 +45,14 @@
     }
 
     try {
-      const paths = await invoke<string[]>("map_images", { path: folderPath });
-      images = paths.map((p) => ({ path: p, loading: false }));
+      const pairs = await invoke<ImagePair[]>("map_images", {
+        path: folderPath,
+      });
+      images = pairs.map((path) => ({ path }));
 
       if (images.length > 0) {
-        await loadImage(currentIndex);
+        currentPreviewUrl = await loadPreview(currentIndex);
+        void preloadNeighbors(currentIndex);
       }
     } catch (e) {
       console.error(e);
@@ -48,28 +60,89 @@
     }
   });
 
-  async function loadImage(i: number) {
-    const img = images[i];
-    if (!img || img.loading || img.preview) return;
+  onDestroy(() => {
+    isDestroyed = true;
+    preloadGeneration += 1;
+    for (const preview of previewCache.values()) {
+      preview.removeAttribute("src");
+    }
+    previewCache.clear();
+  });
 
-    img.loading = true;
-    images = [...images];
+  function touchPreview(index: number, preview: HTMLImageElement) {
+    previewCache.delete(index);
+    previewCache.set(index, preview);
+  }
 
-    const pathString =
-      typeof img.path === "string" ? img.path : img.path.preview;
+  function trimPreviewCache(pinnedIndex: number) {
+    while (previewCache.size > PREVIEW_CACHE_LIMIT) {
+      const candidate = [...previewCache.entries()].find(
+        ([index]) => index !== currentIndex && index !== pinnedIndex,
+      );
+      if (!candidate) return;
 
+      const [index, preview] = candidate;
+      previewCache.delete(index);
+      preview.removeAttribute("src");
+    }
+  }
+
+  async function loadPreview(index: number): Promise<string> {
+    const cached = previewCache.get(index);
+    if (cached) {
+      touchPreview(index, cached);
+      return cached.src;
+    }
+
+    const pending = pendingPreviewLoads.get(index);
+    if (pending) return pending;
+
+    const image = images[index];
+    if (!image || !folderPath) throw new Error("Preview is unavailable");
+
+    loadingIndices = [...loadingIndices, index];
+    const load = (async () => {
+      try {
+        const preview = new Image();
+        preview.decoding = "async";
+        preview.src = convertFileSrc(image.path.preview);
+        await preview.decode();
+
+        if (isDestroyed)
+          throw new Error("Viewer was closed while loading a preview");
+
+        previewCache.set(index, preview);
+        trimPreviewCache(index);
+        return preview.src;
+      } catch (e) {
+        image.error = true;
+        throw e;
+      } finally {
+        loadingIndices = loadingIndices.filter(
+          (loadingIndex) => loadingIndex !== index,
+        );
+      }
+    })();
+
+    pendingPreviewLoads.set(index, load);
     try {
-      const base64 = await invoke<string>("image_to_base64_data_url", {
-        arg: pathString,
-      });
-      img.preview = base64;
-      images = [...images];
-    } catch (e) {
-      console.error(e);
-      img.error = true;
+      return await load;
     } finally {
-      img.loading = false;
-      images = [...images];
+      pendingPreviewLoads.delete(index);
+    }
+  }
+
+  async function preloadNeighbors(index: number) {
+    const generation = ++preloadGeneration;
+    for (const neighbor of [index + 1, index - 1]) {
+      if (generation !== preloadGeneration || isDestroyed) return;
+      if (neighbor < 0 || neighbor >= images.length) continue;
+
+      try {
+        await loadPreview(neighbor);
+      } catch (e) {
+        console.error(e);
+      }
     }
   }
 
@@ -87,17 +160,46 @@
     }
 
     isAnimating = true;
-    await loadImage(targetIndex);
-    animDirection = direction;
-    animationPhase = "out";
-    await new Promise<void>((resolve) => setTimeout(resolve, 300));
+    requestedIndex = targetIndex;
+    preloadGeneration += 1;
+    try {
+      const previewUrl = await loadPreview(targetIndex);
+      requestedIndex = null;
+      pendingIndex = targetIndex;
+      currentPreviewUrl = previewUrl;
+      animDirection = direction;
+      animationPhase = "out";
+    } catch (e) {
+      console.error(e);
+      requestedIndex = null;
+      isAnimating = false;
+    }
+  }
 
-    currentIndex = targetIndex;
+  function handleOutTransitionEnd(event: TransitionEvent) {
+    if (
+      event.target !== event.currentTarget ||
+      event.propertyName !== "transform" ||
+      animationPhase !== "out" ||
+      pendingIndex === null
+    ) {
+      return;
+    }
+
+    currentIndex = pendingIndex;
+    currentPreviewUrl = previewCache.get(currentIndex)?.src ?? "";
+    pendingIndex = null;
     animationPhase = "in";
-    await new Promise<void>((resolve) => setTimeout(resolve, 300));
+  }
+
+  function handleInAnimationEnd(event: AnimationEvent) {
+    if (event.target !== event.currentTarget || animationPhase !== "in") {
+      return;
+    }
 
     animationPhase = "none";
     isAnimating = false;
+    void preloadNeighbors(currentIndex);
   }
 
   async function nextImage() {
@@ -115,16 +217,18 @@
     if (!current) return;
 
     isAnimating = true;
-
-    const rawPath =
-      typeof current.path === "string" ? current.path : current.path.raw;
+    isCopying = true;
 
     try {
-      await invoke("copy_image_to_wanna_edit", { imagePath: rawPath });
+      await invoke("copy_image_to_wanna_edit", {
+        imagePath: current.path.raw,
+      });
     } catch (e) {
       console.error("Error calling copy_image_to_wanna_edit:", e);
       isAnimating = false;
       return;
+    } finally {
+      isCopying = false;
     }
 
     if (currentIndex + 1 >= images.length) {
@@ -145,26 +249,29 @@
   <div class="frame">
     {#if images[currentIndex]}
       {#key currentIndex}
-        <img
-          src={images[currentIndex].preview}
-          alt=""
-          class="slide {images[currentIndex].loading ||
-          !images[currentIndex].preview
-            ? 'hidden'
-            : ''}"
-          class:out-forward={animationPhase === "out" &&
-            animDirection === "forward"}
-          class:out-backward={animationPhase === "out" &&
-            animDirection === "backward"}
-          class:in-forward={animationPhase === "in" &&
-            animDirection === "forward"}
-          class:in-backward={animationPhase === "in" &&
-            animDirection === "backward"}
-        />
+        {#if currentPreviewUrl}
+          <img
+            src={currentPreviewUrl}
+            alt=""
+            class="slide"
+            class:out-forward={animationPhase === "out" &&
+              animDirection === "forward"}
+            class:out-backward={animationPhase === "out" &&
+              animDirection === "backward"}
+            class:in-forward={animationPhase === "in" &&
+              animDirection === "forward"}
+            class:in-backward={animationPhase === "in" &&
+              animDirection === "backward"}
+            on:transitionend={handleOutTransitionEnd}
+            on:animationend={handleInAnimationEnd}
+          />
+        {/if}
       {/key}
 
-      {#if images[currentIndex].loading}
+      {#if loadingIndices.includes(currentIndex) || (requestedIndex !== null && loadingIndices.includes(requestedIndex)) || isCopying}
         <div class="spinner"></div>
+      {:else if images[currentIndex].error && !currentPreviewUrl}
+        <div class="error">Preview could not be loaded</div>
       {/if}
     {/if}
   </div>
@@ -211,6 +318,7 @@
     display: flex;
     justify-content: center;
     align-items: center;
+    overflow: hidden;
   }
 
   img {
@@ -224,8 +332,8 @@
   .slide {
     position: absolute;
     transition:
-      transform 0.3s ease,
-      opacity 0.25s ease;
+      transform 0.18s ease,
+      opacity 0.18s ease;
   }
 
   .out-forward {
@@ -239,11 +347,11 @@
   }
 
   .in-forward {
-    animation: enter-from-bottom 0.3s ease both;
+    animation: enter-from-bottom 0.18s ease both;
   }
 
   .in-backward {
-    animation: enter-from-top 0.3s ease both;
+    animation: enter-from-top 0.18s ease both;
   }
 
   @keyframes enter-from-bottom {
@@ -270,8 +378,15 @@
     }
   }
 
-  .hidden {
-    opacity: 0;
+  @media (prefers-reduced-motion: reduce) {
+    .slide {
+      transition-duration: 1ms;
+    }
+
+    .in-forward,
+    .in-backward {
+      animation-duration: 1ms;
+    }
   }
 
   .spinner {
