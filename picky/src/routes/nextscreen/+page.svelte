@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
-  import { page } from '$app/stores';
-  import { get } from 'svelte/store';
-  import { invoke } from '@tauri-apps/api/core';
+  import { onMount } from "svelte";
+  import { page } from "$app/stores";
+  import { get } from "svelte/store";
+  import { invoke } from "@tauri-apps/api/core";
 
   type ImagePathObj = {
     preview: string;
@@ -16,25 +16,27 @@
     error?: boolean;
   };
 
-  type AnimationDirection = 'left' | 'right' | 'up' | 'none';
+  type AnimationDirection = "forward" | "backward";
+  type AnimationPhase = "none" | "out" | "in";
 
   let images: ImageItem[] = [];
   let error: string | null = null;
   let currentIndex = 0;
 
-  let animDirection: AnimationDirection = 'none';
+  let animDirection: AnimationDirection = "forward";
+  let animationPhase: AnimationPhase = "none";
   let isAnimating = false;
 
-  $: folderPath = get(page).url.searchParams.get('path');
+  $: folderPath = get(page).url.searchParams.get("path");
 
   onMount(async () => {
     if (!folderPath) {
-      error = 'Error: No path provided';
+      error = "Error: No path provided";
       return;
     }
 
     try {
-      const paths = await invoke<string[]>('map_images', { path: folderPath });
+      const paths = await invoke<string[]>("map_images", { path: folderPath });
       images = paths.map((p) => ({ path: p, loading: false }));
 
       if (images.length > 0) {
@@ -42,7 +44,7 @@
       }
     } catch (e) {
       console.error(e);
-      error = 'Error while loading imagelist';
+      error = "Error while loading imagelist";
     }
   });
 
@@ -53,10 +55,13 @@
     img.loading = true;
     images = [...images];
 
-    const pathString = typeof img.path === 'string' ? img.path : img.path.preview;
+    const pathString =
+      typeof img.path === "string" ? img.path : img.path.preview;
 
     try {
-      const base64 = await invoke<string>('image_to_base64_data_url', { arg: pathString });
+      const base64 = await invoke<string>("image_to_base64_data_url", {
+        arg: pathString,
+      });
       img.preview = base64;
       images = [...images];
     } catch (e) {
@@ -68,32 +73,39 @@
     }
   }
 
-  async function nextImage() {
-    if (currentIndex + 1 >= images.length || isAnimating) return;
+  async function transitionToImage(
+    targetIndex: number,
+    direction: AnimationDirection,
+  ) {
+    if (
+      targetIndex < 0 ||
+      targetIndex >= images.length ||
+      targetIndex === currentIndex ||
+      isAnimating
+    ) {
+      return;
+    }
 
-    animDirection = 'left';
     isAnimating = true;
+    await loadImage(targetIndex);
+    animDirection = direction;
+    animationPhase = "out";
+    await new Promise<void>((resolve) => setTimeout(resolve, 300));
 
-    setTimeout(async () => {
-      currentIndex += 1;
-      await loadImage(currentIndex);
-      animDirection = 'none';
-      isAnimating = false;
-    }, 300);
+    currentIndex = targetIndex;
+    animationPhase = "in";
+    await new Promise<void>((resolve) => setTimeout(resolve, 300));
+
+    animationPhase = "none";
+    isAnimating = false;
+  }
+
+  async function nextImage() {
+    await transitionToImage(currentIndex + 1, "forward");
   }
 
   async function prevImage() {
-    if (currentIndex === 0 || isAnimating) return;
-
-    animDirection = 'right';
-    isAnimating = true;
-
-    setTimeout(async () => {
-      currentIndex -= 1;
-      await loadImage(currentIndex);
-      animDirection = 'none';
-      isAnimating = false;
-    }, 300);
+    await transitionToImage(currentIndex - 1, "backward");
   }
 
   async function editImage() {
@@ -102,31 +114,83 @@
     const current = images[currentIndex];
     if (!current) return;
 
-    const rawPath =
-    typeof current.path === 'string'
-      ? current.path
-      : current.path.raw;
-
-    try {
-      await invoke('copy_image_to_wanna_edit', { imagePath: rawPath });
-    } catch (e) {
-      console.error('Error calling copy_image_to_wanna_edit:', e);
-    return;
-  }
-
-    animDirection = 'up';
     isAnimating = true;
 
-    setTimeout(async () => {
-      if (currentIndex + 1 < images.length) {
-        currentIndex += 1;
-        await loadImage(currentIndex);
-      }
-      animDirection = 'none';
+    const rawPath =
+      typeof current.path === "string" ? current.path : current.path.raw;
+
+    try {
+      await invoke("copy_image_to_wanna_edit", { imagePath: rawPath });
+    } catch (e) {
+      console.error("Error calling copy_image_to_wanna_edit:", e);
       isAnimating = false;
-    }, 300);
+      return;
+    }
+
+    if (currentIndex + 1 >= images.length) {
+      isAnimating = false;
+      return;
+    }
+
+    isAnimating = false;
+    await transitionToImage(currentIndex + 1, "forward");
   }
 </script>
+
+<div class="viewer">
+  {#if error}
+    <div class="error">{error}</div>
+  {/if}
+
+  <div class="frame">
+    {#if images[currentIndex]}
+      {#key currentIndex}
+        <img
+          src={images[currentIndex].preview}
+          alt=""
+          class="slide {images[currentIndex].loading ||
+          !images[currentIndex].preview
+            ? 'hidden'
+            : ''}"
+          class:out-forward={animationPhase === "out" &&
+            animDirection === "forward"}
+          class:out-backward={animationPhase === "out" &&
+            animDirection === "backward"}
+          class:in-forward={animationPhase === "in" &&
+            animDirection === "forward"}
+          class:in-backward={animationPhase === "in" &&
+            animDirection === "backward"}
+        />
+      {/key}
+
+      {#if images[currentIndex].loading}
+        <div class="spinner"></div>
+      {/if}
+    {/if}
+  </div>
+
+  <div class="controls">
+    <button on:click={prevImage} disabled={currentIndex === 0 || isAnimating}>
+      Previous
+    </button>
+
+    <button on:click={editImage} disabled={isAnimating}> Smash </button>
+
+    <button
+      on:click={nextImage}
+      disabled={currentIndex + 1 >= images.length || isAnimating}
+    >
+      Pass
+    </button>
+
+    <button
+      on:click={nextImage}
+      disabled={currentIndex + 1 >= images.length || isAnimating}
+    >
+      Next
+    </button>
+  </div>
+</div>
 
 <style>
   :global(#svelte) {
@@ -140,7 +204,6 @@
     align-items: center;
   }
 
-
   .frame {
     position: relative;
     flex: 1;
@@ -149,7 +212,6 @@
     justify-content: center;
     align-items: center;
   }
-
 
   img {
     max-width: 95%;
@@ -162,23 +224,50 @@
   .slide {
     position: absolute;
     transition:
-    transform 0.3s ease,
-    opacity 0.25s ease;
+      transform 0.3s ease,
+      opacity 0.25s ease;
   }
 
-  .out-left {
-    transform: translateX(-120%);
+  .out-forward {
+    transform: translateY(-100vh);
     opacity: 0;
   }
 
-  .out-right {
-    transform: translateX(120%);
+  .out-backward {
+    transform: translateY(100vh);
     opacity: 0;
   }
 
-  .out-up {
-    transform: translateY(-120%);
-    opacity: 0;
+  .in-forward {
+    animation: enter-from-bottom 0.3s ease both;
+  }
+
+  .in-backward {
+    animation: enter-from-top 0.3s ease both;
+  }
+
+  @keyframes enter-from-bottom {
+    from {
+      transform: translateY(100vh);
+      opacity: 0;
+    }
+
+    to {
+      transform: translateY(0);
+      opacity: 1;
+    }
+  }
+
+  @keyframes enter-from-top {
+    from {
+      transform: translateY(-100vh);
+      opacity: 0;
+    }
+
+    to {
+      transform: translateY(0);
+      opacity: 1;
+    }
   }
 
   .hidden {
@@ -203,7 +292,7 @@
 
   .controls {
     margin-top: 1.4rem;
-    margin-bottom: 2rem; 
+    margin-bottom: 2rem;
     display: flex;
     gap: 18px;
   }
@@ -220,8 +309,8 @@
     background-color: #3a3a3c;
     box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
     transition:
-    background-color 0.15s ease,
-    transform 0.12s ease;
+      background-color 0.15s ease,
+      transform 0.12s ease;
   }
 
   button:hover:not(:disabled) {
@@ -243,43 +332,3 @@
     color: #ff453a;
   }
 </style>
-
-<div class="viewer">
-  {#if error}
-    <div class="error">{error}</div>
-  {/if}
-
-  <div class="frame">
-    {#if images[currentIndex]}
-      <img
-        src={images[currentIndex].preview}
-        alt=""
-        class="
-          slide
-          {animDirection === 'left' ? 'out-left' : ''}
-          {animDirection === 'right' ? 'out-right' : ''}
-          {animDirection === 'up' ? 'out-up' : ''}
-          {images[currentIndex].loading || !images[currentIndex].preview ? 'hidden' : ''}
-        "
-      />
-
-      {#if images[currentIndex].loading}
-        <div class="spinner"></div>
-      {/if}
-    {/if}
-  </div>
-
-  <div class="controls">
-    <button on:click={prevImage} disabled={currentIndex === 0}>
-      Previous
-    </button>
-
-    <button on:click={editImage}>
-      Smash
-    </button>
-
-    <button on:click={nextImage} disabled={currentIndex + 1 >= images.length}>
-      Pass
-    </button>
-  </div>
-</div>
