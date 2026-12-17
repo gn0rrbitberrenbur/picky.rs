@@ -1,6 +1,6 @@
+# picky.rs
 <h1><img src="picky/src-tauri/icons/512x512.png" alt="" width="48" align="center"></h1>
 
-# picky.rs
 picky.rs is an application that lets you swipe through your images. Just select an folder containing .jpg/.raw filepairs and start swiping!
 
 ## Run
