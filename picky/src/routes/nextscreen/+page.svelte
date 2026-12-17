@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { goto } from "$app/navigation";
   import { onDestroy, onMount } from "svelte";
   import { page } from "$app/stores";
   import { get } from "svelte/store";
@@ -206,6 +207,10 @@
     await transitionToImage(currentIndex + 1, "forward");
   }
 
+  async function returnToMainScreen() {
+    await goto("/");
+  }
+
   async function prevImage() {
     await transitionToImage(currentIndex - 1, "backward");
   }
@@ -242,6 +247,16 @@
 </script>
 
 <div class="viewer">
+  <button
+    class="back-button"
+    type="button"
+    aria-label="Zurück zur Ordnerauswahl"
+    title="Zurück zur Ordnerauswahl"
+    on:click={returnToMainScreen}
+  >
+    &larr;
+  </button>
+
   {#if error}
     <div class="error">{error}</div>
   {/if}
@@ -305,6 +320,7 @@
   }
 
   .viewer {
+    position: relative;
     height: 100vh;
     display: flex;
     flex-direction: column;
@@ -410,6 +426,21 @@
     margin-bottom: 2rem;
     display: flex;
     gap: 18px;
+  }
+
+  .back-button {
+    position: absolute;
+    z-index: 2;
+    top: 1rem;
+    left: 1rem;
+    width: 42px;
+    height: 42px;
+    padding: 0;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    font-size: 1.4rem;
+    line-height: 1;
   }
 
   button {

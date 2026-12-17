@@ -123,7 +123,7 @@ button:active {
 
 <div
   class:out={animateOut}
-  in:fly={{ x: 300, duration: 400 }}
+  in:fly={{ y: -300, duration: 400 }}
   style="
     height: 100vh;
     display: flex;
