@@ -21,6 +21,7 @@
   const PREVIEW_CACHE_LIMIT = 3;
 
   let images: ImageItem[] = [];
+  let hasLoadedImages = false;
   let error: string | null = null;
   let currentIndex = 0;
   let currentPreviewUrl = "";
@@ -34,6 +35,7 @@
   let pendingIndex: number | null = null;
   let previewCache = new Map<number, HTMLImageElement>();
   let pendingPreviewLoads = new Map<number, Promise<string>>();
+  let currentImageListVersion = 0;
   let preloadGeneration = 0;
   let isDestroyed = false;
 
@@ -42,6 +44,7 @@
   onMount(async () => {
     if (!folderPath) {
       error = "Error: No path provided";
+      hasLoadedImages = true;
       return;
     }
 
@@ -58,6 +61,8 @@
     } catch (e) {
       console.error(e);
       error = "Error while loading imagelist";
+    } finally {
+      hasLoadedImages = true;
     }
   });
 
@@ -88,6 +93,17 @@
     }
   }
 
+  function invalidatePreviews() {
+    currentImageListVersion += 1;
+    preloadGeneration += 1;
+    for (const preview of previewCache.values()) {
+      preview.removeAttribute("src");
+    }
+    previewCache.clear();
+    pendingPreviewLoads.clear();
+    loadingIndices = [];
+  }
+
   async function loadPreview(index: number): Promise<string> {
     const cached = previewCache.get(index);
     if (cached) {
@@ -101,6 +117,7 @@
     const image = images[index];
     if (!image || !folderPath) throw new Error("Preview is unavailable");
 
+    const imageListVersion = currentImageListVersion;
     loadingIndices = [...loadingIndices, index];
     const load = (async () => {
       try {
@@ -111,6 +128,7 @@
 
         if (isDestroyed)
           throw new Error("Viewer was closed while loading a preview");
+        if (imageListVersion !== currentImageListVersion) return preview.src;
 
         previewCache.set(index, preview);
         trimPreviewCache(index);
@@ -119,9 +137,11 @@
         image.error = true;
         throw e;
       } finally {
-        loadingIndices = loadingIndices.filter(
-          (loadingIndex) => loadingIndex !== index,
-        );
+        if (imageListVersion === currentImageListVersion) {
+          loadingIndices = loadingIndices.filter(
+            (loadingIndex) => loadingIndex !== index,
+          );
+        }
       }
     })();
 
@@ -129,7 +149,9 @@
     try {
       return await load;
     } finally {
-      pendingPreviewLoads.delete(index);
+      if (pendingPreviewLoads.get(index) === load) {
+        pendingPreviewLoads.delete(index);
+      }
     }
   }
 
@@ -244,6 +266,54 @@
     isAnimating = false;
     await transitionToImage(currentIndex + 1, "forward");
   }
+
+  async function deleteImage() {
+    if (isAnimating) return;
+
+    const current = images[currentIndex];
+    if (!current) return;
+
+    isAnimating = true;
+    isCopying = true;
+
+    try {
+      await invoke("move_image_pair_to_wanna_delete", {
+        previewPath: current.path.preview,
+        rawPath: current.path.raw,
+      });
+    } catch (e) {
+      console.error("Error calling move_image_pair_to_wanna_delete:", e);
+      isAnimating = false;
+      return;
+    } finally {
+      isCopying = false;
+    }
+
+    images = images.filter((_, index) => index !== currentIndex);
+    invalidatePreviews();
+    pendingIndex = null;
+    requestedIndex = null;
+    animationPhase = "none";
+
+    if (images.length === 0) {
+      currentIndex = 0;
+      currentPreviewUrl = "";
+      isAnimating = false;
+      return;
+    }
+
+    if (currentIndex >= images.length) currentIndex = images.length - 1;
+    currentPreviewUrl = "";
+
+    try {
+      currentPreviewUrl = await loadPreview(currentIndex);
+      void preloadNeighbors(currentIndex);
+    } catch (e) {
+      console.error(e);
+    } finally {
+      isAnimating = false;
+    }
+  }
 </script>
 
 <div class="viewer">
@@ -262,7 +332,9 @@
   {/if}
 
   <div class="frame">
-    {#if images[currentIndex]}
+    {#if hasLoadedImages && images.length === 0 && !error}
+      <div class="completed">Alle Bilder wurden durchgegangen.</div>
+    {:else if images[currentIndex]}
       {#key currentIndex}
         {#if currentPreviewUrl}
           <img
@@ -291,27 +363,37 @@
     {/if}
   </div>
 
-  <div class="controls">
-    <button on:click={prevImage} disabled={currentIndex === 0 || isAnimating}>
-      Previous
-    </button>
+  {#if images.length > 0}
+    <div class="controls">
+      <button on:click={prevImage} disabled={currentIndex === 0 || isAnimating}>
+        Previous
+      </button>
 
-    <button on:click={editImage} disabled={isAnimating}> Smash </button>
+      <button on:click={editImage} disabled={isAnimating}> Smash </button>
 
-    <button
-      on:click={nextImage}
-      disabled={currentIndex + 1 >= images.length || isAnimating}
-    >
-      Pass
-    </button>
+      <button
+        class="delete-button"
+        on:click={deleteImage}
+        disabled={isAnimating}
+      >
+        Delete
+      </button>
 
-    <button
-      on:click={nextImage}
-      disabled={currentIndex + 1 >= images.length || isAnimating}
-    >
-      Next
-    </button>
-  </div>
+      <button
+        on:click={nextImage}
+        disabled={currentIndex + 1 >= images.length || isAnimating}
+      >
+        Pass
+      </button>
+
+      <button
+        on:click={nextImage}
+        disabled={currentIndex + 1 >= images.length || isAnimating}
+      >
+        Next
+      </button>
+    </div>
+  {/if}
 </div>
 
 <style>
@@ -335,6 +417,13 @@
     justify-content: center;
     align-items: center;
     overflow: hidden;
+  }
+
+  .completed {
+    padding: 1.5rem;
+    text-align: center;
+    font-size: 1.4rem;
+    font-weight: 600;
   }
 
   img {
@@ -461,6 +550,14 @@
 
   button:hover:not(:disabled) {
     background-color: #48484a;
+  }
+
+  .delete-button {
+    background-color: #a83232;
+  }
+
+  .delete-button:hover:not(:disabled) {
+    background-color: #c43d3d;
   }
 
   button:active:not(:disabled) {

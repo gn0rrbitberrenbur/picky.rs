@@ -186,3 +186,60 @@ fn copy_image_to_wanna_edit_sync(image_path: String) -> Result<(), String> {
 
     Ok(())
 }
+
+#[tauri::command]
+pub async fn move_image_pair_to_wanna_delete(
+    preview_path: String,
+    raw_path: String,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        move_image_pair_to_wanna_delete_sync(preview_path, raw_path)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+fn move_image_pair_to_wanna_delete_sync(
+    preview_path: String,
+    raw_path: String,
+) -> Result<(), String> {
+    let preview_path = fs::canonicalize(preview_path).map_err(|error| error.to_string())?;
+    let raw_path = fs::canonicalize(raw_path).map_err(|error| error.to_string())?;
+    let parent = preview_path
+        .parent()
+        .ok_or_else(|| "No parent-directory found".to_string())?;
+
+    if raw_path.parent() != Some(parent) {
+        return Err("Image pair must be in the same directory".into());
+    }
+
+    let target_dir = parent.join("wannaDelete");
+    fs::create_dir_all(&target_dir).map_err(|error| error.to_string())?;
+
+    let preview_target = target_dir.join(
+        preview_path
+            .file_name()
+            .ok_or_else(|| "Invalid preview filepath".to_string())?,
+    );
+    let raw_target = target_dir.join(
+        raw_path
+            .file_name()
+            .ok_or_else(|| "Invalid RAW filepath".to_string())?,
+    );
+
+    if preview_target.exists() || raw_target.exists() {
+        return Err("A file with the same name already exists in wannaDelete".into());
+    }
+
+    fs::rename(&preview_path, &preview_target).map_err(|error| error.to_string())?;
+    if let Err(error) = fs::rename(&raw_path, &raw_target) {
+        return match fs::rename(&preview_target, &preview_path) {
+            Ok(()) => Err(error.to_string()),
+            Err(rollback_error) => Err(format!(
+                "Could not move RAW file ({error}); could not restore preview file ({rollback_error})"
+            )),
+        };
+    }
+
+    Ok(())
+}

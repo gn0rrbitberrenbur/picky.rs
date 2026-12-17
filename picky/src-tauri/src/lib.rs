@@ -1,6 +1,8 @@
 mod commands;
 
-use commands::{contains_images, copy_image_to_wanna_edit, map_images};
+use commands::{
+    contains_images, copy_image_to_wanna_edit, map_images, move_image_pair_to_wanna_delete,
+};
 
 use std::fs;
 use tauri::Manager;
@@ -14,7 +16,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             contains_images,
             map_images,
-            copy_image_to_wanna_edit
+            copy_image_to_wanna_edit,
+            move_image_pair_to_wanna_delete
         ])
         .setup(|app| {
             // Delete app cache on startup
