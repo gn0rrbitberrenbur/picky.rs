@@ -335,6 +335,9 @@
     {#if hasLoadedImages && images.length === 0 && !error}
       <div class="completed">Alle Bilder wurden durchgegangen.</div>
     {:else if images[currentIndex]}
+      <div class="image-index" aria-live="polite">
+        {currentIndex + 1}/{images.length}
+      </div>
       {#key currentIndex}
         {#if currentPreviewUrl}
           <img
@@ -424,6 +427,19 @@
     text-align: center;
     font-size: 1.4rem;
     font-weight: 600;
+  }
+
+  .image-index {
+    position: absolute;
+    z-index: 1;
+    top: 1rem;
+    left: 50%;
+    transform: translateX(-50%);
+    color: #ffffff;
+    font-size: 0.95rem;
+    font-variant-numeric: tabular-nums;
+    text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
+    pointer-events: none;
   }
 
   img {
