@@ -48,7 +48,7 @@ fn contains_images_sync(path: String) -> Result<bool, String> {
         let stem = path
             .file_stem()
             .and_then(|s| s.to_str())
-            .map(|s| s.to_string());
+            .map(|s| s.to_lowercase());
 
         match (ext, stem) {
             (Some(ext), Some(stem)) if ["jpg", "jpeg", "png"].contains(&ext.as_str()) => {
@@ -61,17 +61,7 @@ fn contains_images_sync(path: String) -> Result<bool, String> {
         }
     }
 
-    if previews.is_empty() {
-        return Ok(false);
-    }
-
-    for stem in previews.keys() {
-        if !raws.contains_key(stem) {
-            return Ok(false);
-        }
-    }
-
-    Ok(true)
+    Ok(previews.keys().any(|stem| raws.contains_key(stem)))
 }
 
 #[tauri::command]
@@ -131,7 +121,7 @@ fn map_images_sync(path: String) -> Result<Vec<ImagePair>, String> {
         let stem = path
             .file_stem()
             .and_then(|s| s.to_str())
-            .map(|s| s.to_string());
+            .map(|s| s.to_lowercase());
 
         match (ext, stem) {
             (Some(ext), Some(stem)) if ["jpg", "jpeg", "png"].contains(&ext.as_str()) => {

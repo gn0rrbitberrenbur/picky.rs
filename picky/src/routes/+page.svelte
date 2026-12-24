@@ -2,8 +2,8 @@
   import { open, message } from '@tauri-apps/plugin-dialog';
   import { invoke } from '@tauri-apps/api/core';
   import { goto } from '$app/navigation';
-  import { fly } from 'svelte/transition';
   import { tick } from 'svelte';
+  import logo from '../../src-tauri/icons/icon.png';
 
   let selectedPath: string | null = null;
   let animateOut = false;
@@ -45,32 +45,29 @@
 
     animateOut = true;
     await tick();
+  }
 
-    setTimeout(() => {
-      goto(`/nextscreen?path=${encodeURIComponent(selectedPath!)}`);
-    }, 300);
+  function handleOutTransitionEnd(event: TransitionEvent) {
+    if (
+      event.target !== event.currentTarget ||
+      event.propertyName !== 'transform' ||
+      !animateOut ||
+      !selectedPath
+    ) {
+      return;
+    }
+
+    void goto(`/nextscreen?path=${encodeURIComponent(selectedPath)}`);
   }
 </script>
 
 <style>
 
-.emoji_face {
-  font-size: 3rem;
-  margin: 0 0 0.5rem;
-  background: linear-gradient(
-    90deg,
-    #ff0000, #ff7f00, #ffff00, #00ff00, #0000ff, #4b0082, #9400d3
-  );
-  background-size: 400% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  animation: rainbow 3s linear infinite;
-}
-
-@keyframes rainbow {
-  0% { background-position: 0% 50%; }
-  100% { background-position: 100% 50%; }
+.app-logo {
+  width: 36px;
+  height: 36px;
+  margin-bottom: 1rem;
+  object-fit: contain;
 }
 
 
@@ -123,7 +120,7 @@ button:active {
 
 <div
   class:out={animateOut}
-  in:fly={{ y: -300, duration: 400 }}
+  on:transitionend={handleOutTransitionEnd}
   style="
     height: 100vh;
     display: flex;
@@ -133,7 +130,7 @@ button:active {
     text-align: center;
   "
 >
-  <h1 class="emoji_face">≧◡≦</h1>
+  <img class="app-logo" src={logo} alt="picky.rs Logo" />
   <h1>Choose folder</h1>
   <p>Choose a folder with pictures to continue</p>
 

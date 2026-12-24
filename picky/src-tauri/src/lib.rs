@@ -4,9 +4,6 @@ use commands::{
     contains_images, copy_image_to_wanna_edit, map_images, move_image_pair_to_wanna_delete,
 };
 
-use std::fs;
-use tauri::Manager;
-
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -19,22 +16,7 @@ pub fn run() {
             copy_image_to_wanna_edit,
             move_image_pair_to_wanna_delete
         ])
-        .setup(|app| {
-            // Delete app cache on startup
-            // to fix whitescreen issue
-            //
-            if cfg!(target_os = "linux") {
-                let cache_dir = app.path().cache_dir()?;
-                let package_info = app.package_info();
-                let app_name = package_info.name.as_str();
-                let app_cache = cache_dir.join(app_name);
-                if app_cache.exists() {
-                    let _ = fs::remove_dir_all(&app_cache);
-                }
-            }
-
-            Ok(())
-        })
+        .setup(|_| Ok(()))
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

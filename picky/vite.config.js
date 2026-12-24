@@ -3,6 +3,9 @@ import { sveltekit } from "@sveltejs/kit/vite";
 
 // @ts-expect-error process is a nodejs global
 const host = process.env.TAURI_DEV_HOST;
+// @ts-expect-error process is a nodejs global
+const projectRoot = process.cwd();
+const tauriIcons = `${projectRoot}/src-tauri/icons`;
 
 // https://vitejs.dev/config/
 export default defineConfig(async () => ({
@@ -17,6 +20,9 @@ export default defineConfig(async () => ({
     port: 1420,
     strictPort: true,
     host: host || false,
+    fs: {
+      allow: [projectRoot, tauriIcons],
+    },
     hmr: host
       ? {
           protocol: "ws",

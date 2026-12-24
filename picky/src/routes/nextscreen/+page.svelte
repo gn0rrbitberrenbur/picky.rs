@@ -186,10 +186,9 @@
     requestedIndex = targetIndex;
     preloadGeneration += 1;
     try {
-      const previewUrl = await loadPreview(targetIndex);
+      await loadPreview(targetIndex);
       requestedIndex = null;
       pendingIndex = targetIndex;
-      currentPreviewUrl = previewUrl;
       animDirection = direction;
       animationPhase = "out";
     } catch (e) {
